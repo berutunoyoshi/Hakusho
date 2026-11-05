@@ -1,0 +1,16 @@
+{
+  "name": "白書ノート 令和8年版 国土交通白書",
+  "short_name": "白書ノート",
+  "description": "令和8年版 国土交通白書を章ごとに読み、重要語句を学ぶ技術士二次試験対策アプリ",
+  "lang": "ja",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f4f6f1",
+  "theme_color": "#2f5d50",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}
