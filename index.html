@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#2f5d50">
-<meta name="description" content="令和8年版 国土交通白書を章・節ごとに読み、重要語句を暗記カードとクイズで学ぶ技術士二次試験対策アプリ">
+<meta name="description" content="令和8年版 国土交通白書を章・節ごとに効率よく読む技術士二次試験対策アプリ">
 <title>白書ノート｜令和8年版 国土交通白書</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -12,21 +12,25 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header class="cover">
+<header class="cover" id="cover">
   <a class="brand" href="#/">
     <span class="brand-name">白書ノート</span>
     <span class="brand-sub">令和8年版 国土交通白書</span>
   </a>
-  <nav class="tabs" aria-label="メイン">
-    <a href="#/" data-tab="home">目次</a>
+  <nav class="tabs" id="tabs" aria-label="メイン">
+    <a href="#/" data-tab="read">読む</a>
+    <a href="#/notes" data-tab="notes">しおり・ネタ帳</a>
     <a href="#/terms" data-tab="terms">用語</a>
-    <a href="#/cards" data-tab="cards">カード</a>
-    <a href="#/quiz" data-tab="quiz">クイズ</a>
     <a href="#/search" data-tab="search">検索</a>
   </nav>
 </header>
 
-<main id="view" tabindex="-1"></main>
+<div class="shell">
+  <nav class="rail" id="rail" aria-label="章"></nav>
+  <main id="view" tabindex="-1"></main>
+</div>
+
+<div id="act" class="act" hidden></div>
 
 <div id="sheet" class="sheet" hidden>
   <div class="sheet-backdrop" data-close></div>
