@@ -10,7 +10,7 @@
 
   /* ---------- 保存（端末内） ---------- */
   const KEY = 'hakusho-r8:v2';
-  const defaults = () => ({ read: {}, pos: null, secpos: {}, marks: [], neta: [], sum: {}, drafts: [], known: {}, weak: {}, fs: 17, skim: false, nums: false, kw: true, rate: 1.2 });
+  const defaults = () => ({ read: {}, pos: null, secpos: {}, marks: [], neta: [], memos: [], sum: {}, drafts: [], showMemo: true, known: {}, weak: {}, fs: 17, skim: false, nums: false, kw: true, rate: 1.2 });
   let S = defaults();
   try {
     const s = JSON.parse(localStorage.getItem(KEY) || 'null');
@@ -23,6 +23,7 @@
     document.body.classList.toggle('skim', S.skim);
     document.body.classList.toggle('nums', S.nums);
     document.body.classList.toggle('kwoff', !S.kw);
+    document.body.classList.toggle('memooff', S.showMemo === false);
   };
   applyPrefs();
 
@@ -64,7 +65,10 @@
     const neta = S.neta.some(x => x.cid === cid && x.si === si && x.pi === pi);
     const rib = S.marks.filter(x => x.cid === cid && x.si === si && x.pi === pi)
       .map(x => `<span class="ribbon" data-mark="${x.id}" style="top:${(x.r * 100).toFixed(1)}%" title="しおり"></span>`).join('');
-    return `<p class="body${neta ? ' has-neta' : ''}" data-pi="${pi}" id="p-${pi}"><span class="lead">${rich(lead, sec.notes)}</span>${rest ? `<span class="rest">${rich(rest, sec.notes)}</span><button class="more" data-more tabindex="-1">…続き</button>` : ''}${rib}</p>`;
+    const ms = (S.memos || []).filter(x => x.cid === cid && x.si === si && x.pi === pi).sort((a, b) => a.t - b.t);
+    const memoHtml = `<div class="memos" data-for="${pi}">${ms.map(x => `<div class="memo-note" data-memo="${x.id}" role="button" tabindex="0" aria-label="メモを編集">
+      ${x.quote ? `<span class="mq">「${esc(x.quote.length > 60 ? x.quote.slice(0, 60) + '…' : x.quote)}」</span>` : ''}<span class="mt">${esc(x.text)}</span><span class="md">${new Date(x.t).toLocaleDateString('ja-JP')}</span></div>`).join('')}</div>`;
+    return `<p class="body${neta ? ' has-neta' : ''}${ms.length ? ' has-memo' : ''}" data-pi="${pi}" id="p-${pi}"><span class="lead">${rich(lead, sec.notes)}</span>${rest ? `<span class="rest">${rich(rest, sec.notes)}</span><button class="more" data-more tabindex="-1">…続き</button>` : ''}${rib}</p>${memoHtml}`;
   }
   function renderBlocks(sec, cid, si) {
     const out = []; let inCol = false, h = 0;
@@ -213,7 +217,7 @@
         <h2 class="sec-title">${esc(sec.title)}</h2>
         <p class="sec-meta">原本 p.${sec.page}〜　約${sec.min}分　${heads.length ? `<button class="linkish" id="bol">見出し一覧</button>` : ''}</p>
         ${si === 0 && ch.summary.length ? `<section class="summary"><h3>この章の要点</h3><ul>${ch.summary.map(x => `<li>${esc(x)}</li>`).join('')}</ul></section>` : ''}
-        ${!S.hintDone ? `<p class="hint-box">章の一覧は、画面を右へスワイプ（PCはカーソルを画面左端へ）で開きます。段落をタップすると「しおり」「ネタ帳」「読み上げ」ができ、読んだ位置は自動で記録されます。<button class="linkish" id="hintok">閉じる</button></p>` : ''}
+        ${!S.hintDone ? `<p class="hint-box">章の一覧は、画面を右へスワイプ（PCはカーソルを画面左端へ）で開きます。段落をタップすると「しおり」「メモ」「ネタ帳」「読み上げ」ができ、読んだ位置は自動で記録されます。<button class="linkish" id="hintok">閉じる</button></p>` : ''}
         ${renderBlocks(sec, cid, si)}
         ${sec.notes.length ? `<details class="notes"><summary>注（${sec.notes.length}件）</summary><ol>${sec.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ol></details>` : ''}
         <section class="mysum" id="mysumbox">
@@ -311,6 +315,7 @@
     actCtx = ctx; actY = window.scrollY;
     const hasMark = S.marks.find(m => m.cid === R.cid && m.si === R.si && m.pi === ctx.pi && Math.abs(m.r - ctx.r) < 0.12);
     act.innerHTML = `${hasMark ? `<button data-a="unmark" data-id="${hasMark.id}">しおりを外す</button>` : '<button data-a="mark">しおりを挟む</button>'}
+      <button data-a="memo">メモ</button>
       <button data-a="neta">${ctx.sel ? '選択部分を' : ''}ネタ帳へ</button>
       ${'speechSynthesis' in window ? '<button data-a="speak">ここから読上</button>' : ''}
       <button data-a="copy">コピー</button>`;
@@ -329,7 +334,8 @@
       save(); refreshPara(c.pi); toast('しおりを挟みました');
     } else if (b.dataset.a === 'unmark') {
       S.marks = S.marks.filter(m => m.id !== b.dataset.id); save(); refreshPara(c.pi); toast('しおりを外しました');
-    } else if (b.dataset.a === 'neta') openNetaEditor({ cid: R.cid, si: R.si, pi: c.pi, text });
+    } else if (b.dataset.a === 'memo') openMemoEditor({ cid: R.cid, si: R.si, pi: c.pi, quote: c.sel || '' });
+    else if (b.dataset.a === 'neta') openNetaEditor({ cid: R.cid, si: R.si, pi: c.pi, text });
     else if (b.dataset.a === 'speak') spStart(c.pi);
     else if (b.dataset.a === 'copy') copyText(`${text}\n（${srcLabel(R.cid, R.si)}）`);
   });
@@ -338,7 +344,9 @@
     const el = R.paras[pi]; if (!el) return;
     const tmp = document.createElement('div');
     tmp.innerHTML = para(R.sec.paras[pi], pi, R.sec, R.cid, R.si);
-    const nu = tmp.firstChild; if (el.classList.contains('open')) nu.classList.add('open');
+    const nu = tmp.querySelector('p'), nm = tmp.querySelector('.memos');
+    if (el.classList.contains('open')) nu.classList.add('open');
+    const old = el.nextElementSibling; if (old && old.classList.contains('memos')) old.replaceWith(nm); else el.after(nm);
     el.replaceWith(nu); R.paras[pi] = nu;
   }
   const srcLabel = (cid, si) => { const ch = chById(cid), s = ch.sections[si]; return `${ch.label} ${s.title} 原本p.${s.page}〜`; };
@@ -351,6 +359,8 @@
     const mo = e.target.closest('[data-more]'); if (mo) { mo.closest('p').classList.add('open'); return; }
     const jp = e.target.closest('[data-jump]');
     if (jp) { e.preventDefault(); closeSheet(); const t = document.getElementById(jp.dataset.jump); if (t) window.scrollTo(0, window.scrollY + t.getBoundingClientRect().top - lineY() + 10); if (R) R.user = true; return; }
+    const mn = e.target.closest('.memo-note');
+    if (mn) { hideAct(); const x = S.memos.find(m => m.id === mn.dataset.memo); if (x) openMemoEditor(x, x); return; }
     const rib = e.target.closest('.ribbon');
     const p = e.target.closest('#art p.body');
     if (p && R) {
@@ -430,6 +440,7 @@
     openSheet(`<h2 id="sheet-title">表示設定</h2>
       <div class="opt-row"><span>要点読み<small>各段落の冒頭1文だけを表示。「…続き」で全文。白書は段落の冒頭に結論が来るため、短時間で全体像をつかめます。</small></span><input type="checkbox" class="switch" id="o-skim" ${S.skim ? 'checked' : ''}></div>
       <div class="opt-row"><span>数値を強調<small>％・兆円・万人などの数値を色付け。論文で使えるデータを拾うときに。</small></span><input type="checkbox" class="switch" id="o-nums" ${S.nums ? 'checked' : ''}></div>
+      <div class="opt-row"><span>本文メモを表示<small>オフにすると付箋を隠し、メモのある段落に印だけを付けます。</small></span><input type="checkbox" class="switch" id="o-memo" ${S.showMemo !== false ? 'checked' : ''}></div>
       <div class="opt-row"><span>重要語句の下線<small>タップで解説を表示します。</small></span><input type="checkbox" class="switch" id="o-kw" ${S.kw ? 'checked' : ''}></div>
       <div class="opt-row"><span>文字サイズ</span><span class="row"><button class="btn ghost" id="o-fm">A-</button><b id="o-fs">${S.fs}</b><button class="btn ghost" id="o-fp">A+</button></span></div>
       ${'speechSynthesis' in window ? `<div class="opt-row"><span>読み上げ速度</span><select id="o-rate">${[0.9, 1, 1.2, 1.4, 1.6, 1.8, 2].map(v => `<option value="${v}"${v === S.rate ? ' selected' : ''}>${v}倍</option>`).join('')}</select></div>` : ''}`);
@@ -438,6 +449,7 @@
     $('#o-skim').onchange = e => { S.skim = e.target.checked; re(); const b = $('#bskim'); if (b) { b.className = 'btn ' + (S.skim ? 'on' : 'ghost'); } };
     $('#o-nums').onchange = e => { S.nums = e.target.checked; re(); };
     $('#o-kw').onchange = e => { S.kw = e.target.checked; re(); };
+    $('#o-memo').onchange = e => { S.showMemo = e.target.checked; re(); };
     $('#o-fm').onclick = () => { S.fs = Math.max(14, S.fs - 1); $('#o-fs').textContent = S.fs; re(); };
     $('#o-fp').onclick = () => { S.fs = Math.min(24, S.fs + 1); $('#o-fs').textContent = S.fs; re(); };
     if ($('#o-rate')) $('#o-rate').onchange = e => { S.rate = +e.target.value; save(); if (SP.on) { const n = SP.nodes[SP.i]; spStart(n && n.dataset.pi != null ? +n.dataset.pi : null); } };
@@ -450,6 +462,7 @@
   function closeSheet() { if (!sheet.hidden) { sheet.hidden = true; if (lastFocus && lastFocus.focus) lastFocus.focus({ preventScroll: true }); } }
   sheet.addEventListener('click', e => { if (e.target.closest('[data-close]')) closeSheet(); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeSheet(); hideAct(); closeRail(); } });
+  document.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.classList && e.target.classList.contains('memo-note')) { e.preventDefault(); e.target.click(); } });
 
   const hl = (text, k) => esc(text).split(esc(k)).join(`<mark class="hit">${esc(k)}</mark>`);
   function excerpts(term) {
@@ -476,6 +489,41 @@
     const note = R.sec.notes.find(x => noteNo(x) === n);
     if (note) openSheet(`<h2 id="sheet-title">注${esc(n)}</h2><p>${esc(note.replace(/^注\s*\d+\s*/, ''))}</p>`);
   }
+
+  /* ---------- 本文メモ ---------- */
+  function openMemoEditor(item, existing) {
+    const quote = existing ? existing.quote : item.quote;
+    openSheet(`<h2 id="sheet-title">${existing ? 'メモを編集' : '本文にメモ'}</h2>
+      <p class="src">${esc(srcLabel(item.cid, item.si))}</p>
+      ${quote ? `<p class="mq-big">「${esc(quote)}」</p>` : `<p class="mq-big">${esc(snipAt(chById(item.cid).sections[item.si].paras[item.pi] || '', 0))}…</p>`}
+      <textarea id="m-text" placeholder="気づき・疑問・自分の業務との関連など" aria-label="メモ">${esc(existing ? existing.text : '')}</textarea>
+      <div class="row" style="margin-top:.7rem"><button class="btn primary" id="m-save">保存</button>${existing ? '<button class="btn danger" id="m-del">削除</button>' : ''}${existing ? `<a class="linkish" href="#/read/${item.cid}/${item.si}/${item.pi}">本文の位置へ</a>` : ''}</div>`);
+    setTimeout(() => { const t = $('#m-text'); if (t) t.focus(); }, 50);
+    const after = () => {
+      if (R && document.body.classList.contains('reading') && R.cid === item.cid && R.si === item.si) refreshPara(item.pi);
+      if (location.hash.startsWith('#/notes')) renderNotes('memo');
+    };
+    $('#m-save').onclick = () => {
+      const text = $('#m-text').value.trim(); if (!text) return toast('メモが空です');
+      S.memos = S.memos || [];
+      if (existing) { existing.text = text; existing.t = Date.now(); }
+      else S.memos.push({ id: Date.now().toString(36), cid: item.cid, si: item.si, pi: item.pi, quote: quote || '', text, t: Date.now() });
+      save(); closeSheet(); toast('メモを保存しました'); after();
+    };
+    if ($('#m-del')) $('#m-del').onclick = () => { S.memos = S.memos.filter(x => x !== existing); save(); closeSheet(); toast('メモを削除しました'); after(); };
+  }
+  function memoText(list) {
+    const lines = ['令和8年版 国土交通白書　本文メモ', `出力日：${new Date().toLocaleDateString('ja-JP')}`, ''];
+    let last = '';
+    list.forEach(x => {
+      const lab = srcLabel(x.cid, x.si); if (lab !== last) { lines.push(`■ ${lab}`); last = lab; }
+      if (x.quote) lines.push(`　「${x.quote}」`);
+      lines.push(`　・${x.text}`);
+    });
+    return lines.join('\n');
+  }
+  const memoSorted = () => (S.memos || []).filter(x => chById(x.cid) && chById(x.cid).sections[x.si])
+    .sort((a, b) => CH.indexOf(chById(a.cid)) - CH.indexOf(chById(b.cid)) || a.si - b.si || a.pi - b.pi || a.t - b.t);
 
   /* ---------- ネタ帳 ---------- */
   const TAGS = ['現状・データ', '課題', '解決策・施策', 'リスク・留意点', 'キーワード', 'その他'];
@@ -522,14 +570,14 @@
     return lines.join('\n');
   }
   function renderNotes(tab) {
-    tab = ['mark', 'neta', 'sum', 'data'].includes(tab) ? tab : 'mark';
+    tab = ['mark', 'memo', 'neta', 'sum', 'data'].includes(tab) ? tab : 'mark';
     const p = S.pos && chById(S.pos.cid) ? S.pos : null;
     const sums = sumList();
     view.innerHTML = `
       <h1 class="page-h">ノート</h1>
       ${p ? `<a class="resume" href="#/read/${p.cid}/${p.si}/${p.pi}/${Math.round(p.r * 1000)}"><span><small>前回読んでいた位置（自動記録）</small>${esc(srcLabel(p.cid, p.si))}<br><span class="muted small">「${esc(snipAt(chById(p.cid).sections[p.si].paras[p.pi] || '', p.r))}…」</span></span><span class="btn primary">続きを読む</span></a>` : ''}
       <div class="seg" role="group">
-        <button data-t="mark" aria-pressed="${tab === 'mark'}">しおり ${S.marks.length}</button><button data-t="neta" aria-pressed="${tab === 'neta'}">ネタ帳 ${S.neta.length}</button><button data-t="sum" aria-pressed="${tab === 'sum'}">まとめ ${sums.length}</button><button data-t="data" aria-pressed="${tab === 'data'}">引継ぎ</button>
+        <button data-t="mark" aria-pressed="${tab === 'mark'}">しおり ${S.marks.length}</button><button data-t="memo" aria-pressed="${tab === 'memo'}">メモ ${(S.memos || []).length}</button><button data-t="neta" aria-pressed="${tab === 'neta'}">ネタ帳 ${S.neta.length}</button><button data-t="sum" aria-pressed="${tab === 'sum'}">まとめ ${sums.length}</button><button data-t="data" aria-pressed="${tab === 'data'}">引継ぎ</button>
       </div>
       <div id="nbody"></div>`;
     $$('.seg button').forEach(b => b.onclick = () => { history.replaceState(null, '', '#/notes/' + b.dataset.t); renderNotes(b.dataset.t); });
@@ -565,6 +613,26 @@
         $('#ncopy').onclick = () => copyText(netaText(list()));
       }
       draw();
+    } else if (tab === 'memo') {
+      const all = memoSorted();
+      body.innerHTML = `<p class="muted small">本文の段落をタップ（または文を選択）して「メモ」で追加。メモは本文中の段落の下に付箋として表示されます。</p>
+        ${all.length ? `<div class="toolbar"><input type="search" id="mq" placeholder="メモを検索" aria-label="メモを検索"><button class="btn" id="mexp">テキストで保存</button><button class="btn ghost" id="mcopy">コピー</button></div>` : ''}
+        <div id="mlist"></div>`;
+      const draw = () => {
+        const q = $('#mq') ? $('#mq').value.trim() : '';
+        const xs = all.filter(x => !q || x.text.includes(q) || (x.quote || '').includes(q));
+        let last = '', html = '';
+        xs.forEach(x => {
+          const lab = srcLabel(x.cid, x.si);
+          if (lab !== last) { html += `${last ? '</ul>' : ''}<h3 class="mgroup">${esc(lab)}</h3><ul class="items">`; last = lab; }
+          html += `<li class="item memo-item">${x.quote ? `<p class="mq">「${esc(x.quote)}」</p>` : ''}<p class="txt">${esc(x.text)}</p>
+            <div class="row"><a class="linkish" href="#/read/${x.cid}/${x.si}/${x.pi}">本文の位置へ</a><button class="linkish" data-medit="${x.id}">編集</button><span class="small muted">${new Date(x.t).toLocaleDateString('ja-JP')}</span></div></li>`;
+        });
+        $('#mlist').innerHTML = html ? html + '</ul>' : '<p class="empty">メモはまだありません。</p>';
+        $$('[data-medit]').forEach(b => b.onclick = () => { const x = S.memos.find(m => m.id === b.dataset.medit); openMemoEditor(x, x); });
+      };
+      if ($('#mq')) { $('#mq').oninput = draw; $('#mexp').onclick = () => download('白書本文メモ.txt', '\ufeff' + memoText(all)); $('#mcopy').onclick = () => copyText(memoText(all)); }
+      draw();
     } else if (tab === 'sum') {
       body.innerHTML = `
         <p class="muted small">各節の最後にある「3行まとめ」欄に書いた内容の一覧です。自分の言葉で要約すると記憶に残り、論文の材料にもなります。</p>
@@ -573,11 +641,11 @@
           <a class="linkish" href="#/read/${x.cid}/${x.si}/end">まとめを編集</a></li>`).join('')}</ul>` : '<p class="empty">まだまとめはありません。節を読み終えたら、最後の「3行まとめ」欄に書いてみてください。</p>'}`;
       if ($('#sexp')) { $('#sexp').onclick = () => download('白書3行まとめ.txt', '\ufeff' + sumText()); $('#scopy').onclick = () => copyText(sumText()); }
     } else {
-      const n = { r: Object.values(S.read).reduce((a, x) => a + x.length, 0), m: S.marks.length, k: S.neta.length, s: sums.length, d: (S.drafts || []).length };
+      const n = { r: Object.values(S.read).reduce((a, x) => a + x.length, 0), m: S.marks.length, mm: (S.memos || []).length, k: S.neta.length, s: sums.length, d: (S.drafts || []).length };
       body.innerHTML = `
         <section class="panel">
           <h2>データの書き出し</h2>
-          <p class="small">読了記録 ${n.r}節・しおり ${n.m}件・ネタ ${n.k}件・まとめ ${n.s}件・論文下書き ${n.d}件 などを1つのファイル（.json）に保存します。別の端末への移動や、ブラウザのデータ消去に備えたバックアップに使えます。</p>
+          <p class="small">読了記録 ${n.r}節・しおり ${n.m}件・メモ ${n.mm}件・ネタ ${n.k}件・まとめ ${n.s}件・論文下書き ${n.d}件 などを1つのファイル（.json）に保存します。別の端末への移動や、ブラウザのデータ消去に備えたバックアップに使えます。</p>
           <button class="btn primary" id="dexp">バックアップを書き出す</button>
         </section>
         <section class="panel">
@@ -619,7 +687,7 @@
     S.pos = newer(S.pos, x.pos);
     S.sum = S.sum || {}; Object.entries(x.sum || {}).forEach(([k, v]) => { S.sum[k] = newer(S.sum[k], v); });
     const byId = (a, b) => { const m = new Map(a.map(i => [i.id, i])); (b || []).forEach(i => { m.set(i.id, newer(m.get(i.id), i)); }); return [...m.values()].sort((p, q) => (q.t || 0) - (p.t || 0)); };
-    S.marks = byId(S.marks, x.marks); S.neta = byId(S.neta, x.neta); S.drafts = byId(S.drafts || [], x.drafts);
+    S.marks = byId(S.marks, x.marks); S.memos = byId(S.memos || [], x.memos); S.neta = byId(S.neta, x.neta); S.drafts = byId(S.drafts || [], x.drafts);
     Object.assign(S.known, x.known || {});
   }
 
