@@ -10,7 +10,8 @@
 
   /* ---------- 保存（端末内） ---------- */
   const KEY = 'hakusho-r8:v2';
-  let S = { read: {}, pos: null, secpos: {}, marks: [], neta: [], known: {}, weak: {}, fs: 17, skim: false, nums: false, kw: true, rate: 1.2 };
+  const defaults = () => ({ read: {}, pos: null, secpos: {}, marks: [], neta: [], sum: {}, drafts: [], known: {}, weak: {}, fs: 17, skim: false, nums: false, kw: true, rate: 1.2 });
+  let S = defaults();
   try {
     const s = JSON.parse(localStorage.getItem(KEY) || 'null');
     if (s) S = Object.assign(S, s);
@@ -88,7 +89,7 @@
     const total = CH.reduce((n, c) => n + c.sections.length, 0);
     const done = CH.reduce((n, c) => n + (S.read[c.id] || []).length, 0);
     const parts = [['序', ''], ['Ⅰ', '第Ⅰ部 経済成長を牽引するハード・ソフトのインフラ'], ['Ⅱ', '第Ⅱ部 国土交通行政の動向']];
-    rail.innerHTML = `<div class="rail-stat">読了 <b>${done}</b> / ${total} 節</div>` + parts.map(([p, label]) =>
+    rail.innerHTML = `<div class="rail-top"><span>読了 <b>${done}</b> / ${total} 節</span><button class="btn ghost rail-pinbtn" id="pinbtn" aria-pressed="${!!S.pin}">${S.pin ? '固定を外す' : '常に表示'}</button></div>` + parts.map(([p, label]) =>
       (label ? `<div class="rpart">${label}</div>` : '') + CH.filter(c => c.part === p).map(ch => {
         const r = (S.read[ch.id] || []).length, pct = r / ch.sections.length;
         const cur = ch.id === cid;
@@ -108,19 +109,74 @@
   }
   const lastSec = cid => { const k = Object.keys(S.secpos).filter(k => k.startsWith(cid + ':')).sort((a, b) => S.secpos[b].t - S.secpos[a].t)[0]; return k ? +k.split(':')[1] : 0; };
 
+  /* ---------- 章タブの開閉（スワイプ／左端ホバー） ---------- */
+  const handle = $('#railhandle'), railbg = $('#railbg');
+  const wide = () => window.matchMedia('(min-width:1000px)').matches;
+  const pinned = () => !!S.pin && wide();
+  let railByHover = false, railCloseT = 0;
+  function applyPin() { document.body.classList.toggle('rail-pin', pinned()); if (pinned()) document.body.classList.add('rail-open'); }
+  function openRail(byHover) {
+    if (!document.body.classList.contains('reading') || document.body.classList.contains('rail-open')) return;
+    railByHover = byHover === true;
+    document.body.classList.add('rail-open'); handle.setAttribute('aria-expanded', 'true');
+    const cur = $('.rsecs a[aria-current="true"]', rail) || $('.rtab[aria-current="true"]', rail);
+    if (cur) { const r = cur.getBoundingClientRect(), rr = rail.getBoundingClientRect(); if (r.top < rr.top || r.bottom > rr.bottom) rail.scrollTop += r.top - rr.top - rr.height / 3; if (byHover === false) setTimeout(() => cur.focus({ preventScroll: true }), 230); }
+  }
+  function closeRail() {
+    if (pinned() || !document.body.classList.contains('rail-open')) return;
+    document.body.classList.remove('rail-open'); handle.setAttribute('aria-expanded', 'false'); railByHover = false;
+  }
+  handle.onclick = () => openRail(false);
+  railbg.onclick = closeRail;
+  rail.addEventListener('click', e => {
+    if (e.target.id === 'pinbtn') { S.pin = !S.pin; save(); applyPin(); if (!S.pin) closeRail(); renderRail(R ? R.cid : '', R ? R.si : 0); return; }
+    if (e.target.closest('a[href^="#/read"],[data-jump]')) setTimeout(closeRail, 60);
+  });
+  // PC：カーソルを画面左端へ→開く／離れる→閉じる
+  document.addEventListener('mousemove', e => {
+    if (!document.body.classList.contains('reading') || pinned()) return;
+    const open = document.body.classList.contains('rail-open');
+    if (!open && e.clientX <= 6 && e.clientY > 60) { clearTimeout(railCloseT); railCloseT = setTimeout(() => openRail(true), 120); }
+    else if (!open && e.clientX > 6) clearTimeout(railCloseT);
+    else if (open && railByHover) {
+      const w = rail.getBoundingClientRect().right;
+      clearTimeout(railCloseT);
+      if (e.clientX > w + 40) railCloseT = setTimeout(closeRail, 250);
+    }
+  });
+  // スマホ：右へスワイプ→開く／左へスワイプ→閉じる
+  let tx = null, ty = 0, tdone = false;
+  document.addEventListener('touchstart', e => {
+    if (e.touches.length !== 1 || !sheet.hidden || e.target.closest('input,textarea,select,.act')) { tx = null; return; }
+    tx = e.touches[0].clientX; ty = e.touches[0].clientY; tdone = false;
+  }, { passive: true });
+  document.addEventListener('touchmove', e => {
+    if (tx == null || tdone || !document.body.classList.contains('reading')) return;
+    const dx = e.touches[0].clientX - tx, dy = e.touches[0].clientY - ty;
+    if (Math.abs(dy) > 30 && Math.abs(dy) > Math.abs(dx)) { tx = null; return; }
+    if (String(window.getSelection() || '').length) return;
+    const open = document.body.classList.contains('rail-open');
+    if (!open && dx > 70 && Math.abs(dy) < dx * 0.5) { tdone = true; openRail('swipe'); }
+    else if (open && dx < -60 && Math.abs(dy) < -dx * 0.6) { tdone = true; closeRail(); }
+  }, { passive: true });
+  window.addEventListener('resize', applyPin);
+
   /* ---------- ルーティング ---------- */
   const go = h => { location.hash = h; };
   function route() {
     const h = location.hash.replace(/^#\/?/, '');
     const [name, a, b, c, d] = h.split('/').map(decodeURIComponent);
     $$('.tabs a').forEach(x => x.removeAttribute('aria-current'));
-    const tab = !name || name === 'read' ? 'read' : name === 'quiz' ? 'terms' : name;
+    document.body.classList.toggle('wide-page', name === 'draft');
+    const tab = !name || name === 'read' ? 'read' : (name === 'quiz' || name === 'terms') ? 'search' : name;
     const cur = $(`.tabs a[data-tab="${tab}"]`); if (cur) cur.setAttribute('aria-current', 'page');
-    closeSheet(); hideAct();
+    closeSheet(); hideAct(); if (!pinned()) { document.body.classList.remove('rail-open'); handle.setAttribute('aria-expanded', 'false'); }
     if (SP.on && !SP.cont) spStop();
-    document.body.classList.toggle('reading', tab === 'read');
-    if (name === 'read') return renderReader(a, +b || 0, c != null && c !== '' ? +c : null, d != null ? +d / 1000 : null);
+    document.body.classList.toggle('reading', tab === 'read'); applyPin();
+    if (name === 'read') return renderReader(a, +b || 0, c === 'end' ? 'end' : c != null && c !== '' ? +c : null, d != null ? +d / 1000 : null);
     if (name === 'notes') return renderNotes(a);
+    if (name === 'theme') return renderTheme(a || 'ninaite');
+    if (name === 'draft') return renderDraft(a);
     if (name === 'terms') return renderTerms(a);
     if (name === 'quiz') return renderQuiz(a);
     if (name === 'search') return renderSearch(a);
@@ -144,6 +200,7 @@
     view.innerHTML = `
       <div class="reader-bar">
         <div class="rb-row">
+          <button class="btn ghost" id="brail" aria-label="章の一覧を開く">目次</button>
           <select id="secsel" aria-label="節を選ぶ">${ch.sections.map((s, i) => `<option value="${i}"${i === si ? ' selected' : ''}>${(S.read[cid] || []).includes(i) ? '✓ ' : ''}${esc(s.title)}（${s.min}分）</option>`).join('')}</select>
           <button class="btn ${S.skim ? 'on' : 'ghost'}" id="bskim" aria-pressed="${S.skim}" title="各段落の冒頭1文だけを表示">要点</button>
           ${'speechSynthesis' in window ? `<button class="btn ${SP.on ? 'on' : 'ghost'}" id="bspeak" aria-pressed="${SP.on}">${SP.on ? '停止' : '読上'}</button>` : ''}
@@ -156,9 +213,14 @@
         <h2 class="sec-title">${esc(sec.title)}</h2>
         <p class="sec-meta">原本 p.${sec.page}〜　約${sec.min}分　${heads.length ? `<button class="linkish" id="bol">見出し一覧</button>` : ''}</p>
         ${si === 0 && ch.summary.length ? `<section class="summary"><h3>この章の要点</h3><ul>${ch.summary.map(x => `<li>${esc(x)}</li>`).join('')}</ul></section>` : ''}
-        ${!S.hintDone ? `<p class="hint-box">段落をタップすると「しおりを挟む」「ネタ帳に追加」「ここから読み上げ」ができます。読んだ位置は自動で記録されます。<button class="linkish" id="hintok">閉じる</button></p>` : ''}
+        ${!S.hintDone ? `<p class="hint-box">章の一覧は、画面を右へスワイプ（PCはカーソルを画面左端へ）で開きます。段落をタップすると「しおり」「ネタ帳」「読み上げ」ができ、読んだ位置は自動で記録されます。<button class="linkish" id="hintok">閉じる</button></p>` : ''}
         ${renderBlocks(sec, cid, si)}
         ${sec.notes.length ? `<details class="notes"><summary>注（${sec.notes.length}件）</summary><ol>${sec.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ol></details>` : ''}
+        <section class="mysum" id="mysumbox">
+          <h3>この節の3行まとめ <span class="small muted">（自分の言葉で）</span></h3>
+          <textarea id="mysum" rows="3" placeholder="例）① 現状：〜　② 課題：〜　③ 対応・施策：〜">${esc(((S.sum || {})[key] || {}).text || '')}</textarea>
+          <p class="small muted" id="mysumst">${((S.sum || {})[key] || {}).t ? '保存済み・' + new Date(S.sum[key].t).toLocaleDateString('ja-JP') : '入力すると自動で保存されます。一覧は「ノート」→「まとめ」。'}</p>
+        </section>
         <div class="sec-end" id="secend">
           ${prev ? `<a class="btn ghost" href="${prev}">‹ 前の節</a>` : '<span></span>'}
           <button class="btn ${done ? 'done' : 'ghost'}" id="markread">${done ? '✓ 読了' : '読了にする'}</button>
@@ -167,6 +229,9 @@
       </article>`;
     R = { cid, si, sec, ch, next, paras: $$('#art p.body'), user: false };
     renderRail(cid, si);
+    $('#brail').onclick = () => openRail(false);
+    let sumT;
+    $('#mysum').oninput = e => { clearTimeout(sumT); sumT = setTimeout(() => { S.sum = S.sum || {}; S.sum[key] = { text: e.target.value, t: Date.now() }; save(); $('#mysumst').textContent = '保存しました'; }, 500); };
     $('#secsel').onchange = e => go(`#/read/${cid}/${e.target.value}`);
     $('#bskim').onclick = () => { const anchor = currentPara(); S.skim = !S.skim; save(); applyPrefs(); $('#bskim').classList.toggle('on', S.skim); $('#bskim').classList.toggle('ghost', !S.skim); $('#bskim').setAttribute('aria-pressed', S.skim); if (anchor) scrollToPara(anchor.pi, 0); toast(S.skim ? '要点読み：各段落の冒頭1文を表示' : '全文表示に戻しました'); };
     if ($('#bspeak')) $('#bspeak').onclick = () => SP.on ? spStop() : spStart(currentPara() ? currentPara().pi : null);
@@ -177,7 +242,8 @@
 
     // 位置の復元
     requestAnimationFrame(() => {
-      if (pi != null && R.paras[pi]) { scrollToPara(pi, r != null ? r : 0, true); }
+      if (pi === 'end') { const b = $('#mysumbox'); window.scrollTo(0, window.scrollY + b.getBoundingClientRect().top - lineY()); $('#mysum').focus({ preventScroll: true }); }
+      else if (pi != null && R.paras[pi]) { scrollToPara(pi, r != null ? r : 0, true); }
       else if (S.secpos[key]) scrollToPara(S.secpos[key].pi, S.secpos[key].r);
       else window.scrollTo(0, 0);
       onScroll();
@@ -383,7 +449,7 @@
   function openSheet(html) { lastFocus = document.activeElement; sheetBody.innerHTML = html; sheet.hidden = false; const x = $('.sheet-x'); if (x) x.focus(); }
   function closeSheet() { if (!sheet.hidden) { sheet.hidden = true; if (lastFocus && lastFocus.focus) lastFocus.focus({ preventScroll: true }); } }
   sheet.addEventListener('click', e => { if (e.target.closest('[data-close]')) closeSheet(); });
-  document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeSheet(); hideAct(); } });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeSheet(); hideAct(); closeRail(); } });
 
   const hl = (text, k) => esc(text).split(esc(k)).join(`<mark class="hit">${esc(k)}</mark>`);
   function excerpts(term) {
@@ -417,7 +483,7 @@
     const cur = existing || { tag: '課題', memo: '' };
     openSheet(`<h2 id="sheet-title">${existing ? 'ネタを編集' : 'ネタ帳に追加'}</h2>
       <p class="src">${esc(srcLabel(item.cid, item.si))}</p>
-      <textarea id="n-text" aria-label="抜き書き">${esc(item.text)}</textarea>
+      <textarea id="n-text" aria-label="抜き書き">${esc(item.text.replace(/注\d+/g, ''))}</textarea>
       <div class="tags" role="radiogroup" aria-label="分類">${TAGS.map(t => `<label><input type="radio" name="ntag" value="${t}" ${t === cur.tag ? 'checked' : ''}><span>${t}</span></label>`).join('')}</div>
       <textarea id="n-memo" placeholder="メモ（論文での使い方、自分の経験との関連など）" aria-label="メモ" style="min-height:3.5em">${esc(cur.memo || '')}</textarea>
       <div class="row" style="margin-top:.7rem"><button class="btn primary" id="n-save">保存</button>${existing ? '<button class="btn danger" id="n-del">削除</button>' : ''}</div>`);
@@ -442,14 +508,29 @@
     return lines.join('\n');
   }
 
-  /* ---------- しおり・ネタ帳ページ ---------- */
+  /* ---------- ノート（しおり・ネタ帳・まとめ・データ） ---------- */
+  const download = (name, text, type) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: type || 'text/plain' })); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); };
+  const today = () => { const d = new Date(); return d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0'); };
+  function sumList() {
+    return Object.entries(S.sum || {}).filter(([, v]) => v && v.text && v.text.trim()).map(([k, v]) => { const [cid, si] = k.split(':'); return { cid, si: +si, text: v.text, t: v.t }; })
+      .filter(x => chById(x.cid) && chById(x.cid).sections[x.si])
+      .sort((a, b) => CH.indexOf(chById(a.cid)) - CH.indexOf(chById(b.cid)) || a.si - b.si);
+  }
+  function sumText() {
+    const lines = ['令和8年版 国土交通白書　節ごとの3行まとめ', `出力日：${new Date().toLocaleDateString('ja-JP')}`, ''];
+    sumList().forEach(x => { lines.push(`■ ${srcLabel(x.cid, x.si)}`); lines.push(x.text.trim()); lines.push(''); });
+    return lines.join('\n');
+  }
   function renderNotes(tab) {
-    tab = tab === 'neta' ? 'neta' : 'mark';
+    tab = ['mark', 'neta', 'sum', 'data'].includes(tab) ? tab : 'mark';
     const p = S.pos && chById(S.pos.cid) ? S.pos : null;
+    const sums = sumList();
     view.innerHTML = `
-      <h1 class="page-h">しおり・ネタ帳</h1>
+      <h1 class="page-h">ノート</h1>
       ${p ? `<a class="resume" href="#/read/${p.cid}/${p.si}/${p.pi}/${Math.round(p.r * 1000)}"><span><small>前回読んでいた位置（自動記録）</small>${esc(srcLabel(p.cid, p.si))}<br><span class="muted small">「${esc(snipAt(chById(p.cid).sections[p.si].paras[p.pi] || '', p.r))}…」</span></span><span class="btn primary">続きを読む</span></a>` : ''}
-      <div class="seg" role="group"><button data-t="mark" aria-pressed="${tab === 'mark'}">しおり（${S.marks.length}）</button><button data-t="neta" aria-pressed="${tab === 'neta'}">ネタ帳（${S.neta.length}）</button></div>
+      <div class="seg" role="group">
+        <button data-t="mark" aria-pressed="${tab === 'mark'}">しおり ${S.marks.length}</button><button data-t="neta" aria-pressed="${tab === 'neta'}">ネタ帳 ${S.neta.length}</button><button data-t="sum" aria-pressed="${tab === 'sum'}">まとめ ${sums.length}</button><button data-t="data" aria-pressed="${tab === 'data'}">引継ぎ</button>
+      </div>
       <div id="nbody"></div>`;
     $$('.seg button').forEach(b => b.onclick = () => { history.replaceState(null, '', '#/notes/' + b.dataset.t); renderNotes(b.dataset.t); });
     const body = $('#nbody');
@@ -460,10 +541,10 @@
           <div class="row"><a class="btn ghost" href="#/read/${m.cid}/${m.si}/${m.pi}/${Math.round(m.r * 1000)}">この位置を開く</a><button class="linkish" data-del="${m.id}">外す</button><span class="small muted">${new Date(m.t).toLocaleDateString('ja-JP')}</span></div></li>`).join('')}</ul>`
         : '<p class="empty">しおりはまだありません。本文の段落をタップして「しおりを挟む」を選ぶと、その行の位置に挟めます。</p>';
       $$('[data-del]', body).forEach(b => b.onclick = () => { S.marks = S.marks.filter(m => m.id !== b.dataset.del); save(); renderNotes('mark'); });
-    } else {
+    } else if (tab === 'neta') {
       const counts = TAGS.map(t => [t, S.neta.filter(x => x.tag === t).length]).filter(x => x[1]);
       body.innerHTML = `
-        <p class="muted small">本文の段落をタップ（または文を選択）して「ネタ帳へ」で追加。分類ごとに集めた内容は、論文の「現状→課題→解決策→リスク」の骨子づくりにそのまま使えます。</p>
+        <p class="muted small">本文やテーマ横断読みの段落をタップ（または文を選択）して「ネタ帳へ」で追加。論文下書きエディタからそのまま差し込めます。</p>
         ${S.neta.length ? `<div class="toolbar"><select id="nf" aria-label="分類で絞り込む"><option value="">すべて（${S.neta.length}）</option>${counts.map(([t, n]) => `<option value="${t}">${t}（${n}）</option>`).join('')}</select>
           <button class="btn" id="nexp">テキストで保存</button><button class="btn ghost" id="ncopy">コピー</button></div>` : ''}
         <ul class="items" id="nlist"></ul>`;
@@ -480,11 +561,232 @@
       if ($('#nf')) {
         $('#nf').onchange = draw;
         const list = () => S.neta.filter(x => !$('#nf').value || x.tag === $('#nf').value);
-        $('#nexp').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + netaText(list())], { type: 'text/plain' })); a.download = '白書ネタ帳.txt'; document.body.appendChild(a); a.click(); a.remove(); };
+        $('#nexp').onclick = () => download('白書ネタ帳.txt', '\ufeff' + netaText(list()));
         $('#ncopy').onclick = () => copyText(netaText(list()));
       }
       draw();
+    } else if (tab === 'sum') {
+      body.innerHTML = `
+        <p class="muted small">各節の最後にある「3行まとめ」欄に書いた内容の一覧です。自分の言葉で要約すると記憶に残り、論文の材料にもなります。</p>
+        ${sums.length ? `<div class="toolbar"><button class="btn" id="sexp">テキストで保存</button><button class="btn ghost" id="scopy">コピー</button></div>
+        <ul class="items">${sums.map(x => `<li class="item n"><a class="where" href="#/read/${x.cid}/${x.si}">${esc(srcLabel(x.cid, x.si))}</a><p class="txt" style="white-space:pre-wrap">${esc(x.text)}</p>
+          <a class="linkish" href="#/read/${x.cid}/${x.si}/end">まとめを編集</a></li>`).join('')}</ul>` : '<p class="empty">まだまとめはありません。節を読み終えたら、最後の「3行まとめ」欄に書いてみてください。</p>'}`;
+      if ($('#sexp')) { $('#sexp').onclick = () => download('白書3行まとめ.txt', '\ufeff' + sumText()); $('#scopy').onclick = () => copyText(sumText()); }
+    } else {
+      const n = { r: Object.values(S.read).reduce((a, x) => a + x.length, 0), m: S.marks.length, k: S.neta.length, s: sums.length, d: (S.drafts || []).length };
+      body.innerHTML = `
+        <section class="panel">
+          <h2>データの書き出し</h2>
+          <p class="small">読了記録 ${n.r}節・しおり ${n.m}件・ネタ ${n.k}件・まとめ ${n.s}件・論文下書き ${n.d}件 などを1つのファイル（.json）に保存します。別の端末への移動や、ブラウザのデータ消去に備えたバックアップに使えます。</p>
+          <button class="btn primary" id="dexp">バックアップを書き出す</button>
+        </section>
+        <section class="panel">
+          <h2>データの読み込み</h2>
+          <p class="small">書き出したファイルを選びます。「統合」は今のデータに追加（同じ項目は新しい方を採用）、「置き換え」は今のデータを消してファイルの内容にします。</p>
+          <div class="row"><label class="btn" for="dfile">ファイルを選ぶ</label><input type="file" id="dfile" accept=".json,application/json" hidden><span class="small muted" id="dname"></span></div>
+          <div class="row" style="margin-top:.6rem"><button class="btn" id="dmerge" disabled>統合する</button><button class="btn danger" id="dreplace" disabled>置き換える</button></div>
+        </section>
+        <section class="panel">
+          <h2>記録の消去</h2>
+          <p class="small">この端末の学習データをすべて消します。先にバックアップを書き出してください。</p>
+          <button class="btn danger" id="dreset">すべて消去</button>
+        </section>`;
+      $('#dexp').onclick = () => download(`hakusho-note-backup-${today()}.json`, JSON.stringify({ app: 'hakusho-r8', v: 3, exported: new Date().toISOString(), data: S }), 'application/json');
+      let incoming = null;
+      $('#dfile').onchange = e => {
+        const f = e.target.files[0]; if (!f) return;
+        const rd = new FileReader();
+        rd.onload = () => {
+          try {
+            const j = JSON.parse(rd.result);
+            if (!j || j.app !== 'hakusho-r8' || !j.data) throw new Error('形式');
+            incoming = j.data; $('#dname').textContent = `${f.name}（${new Date(j.exported).toLocaleString('ja-JP')} 書き出し）`;
+            $('#dmerge').disabled = $('#dreplace').disabled = false;
+          } catch (err) { incoming = null; $('#dname').textContent = 'このアプリのバックアップファイルではないようです。'; }
+        };
+        rd.readAsText(f);
+      };
+      $('#dmerge').onclick = () => { if (!incoming) return; mergeData(incoming); save(); applyPrefs(); toast('データを統合しました'); renderNotes('data'); };
+      $('#dreplace').onclick = () => { if (!incoming || !confirm('今のデータを消して、ファイルの内容に置き換えます。よろしいですか？')) return; S = Object.assign(defaults(), incoming); save(); applyPrefs(); toast('データを置き換えました'); renderNotes('data'); };
+      $('#dreset').onclick = () => { if (!confirm('この端末の学習データをすべて消去します。よろしいですか？')) return; S = defaults(); save(); applyPrefs(); toast('消去しました'); renderNotes('data'); };
     }
+    window.scrollTo(0, 0);
+  }
+  function mergeData(x) {
+    Object.entries(x.read || {}).forEach(([k, v]) => { S.read[k] = [...new Set([...(S.read[k] || []), ...v])]; });
+    const newer = (a, b) => (!a || (b && (b.t || 0) > (a.t || 0))) ? b : a;
+    Object.entries(x.secpos || {}).forEach(([k, v]) => { S.secpos[k] = newer(S.secpos[k], v); });
+    S.pos = newer(S.pos, x.pos);
+    S.sum = S.sum || {}; Object.entries(x.sum || {}).forEach(([k, v]) => { S.sum[k] = newer(S.sum[k], v); });
+    const byId = (a, b) => { const m = new Map(a.map(i => [i.id, i])); (b || []).forEach(i => { m.set(i.id, newer(m.get(i.id), i)); }); return [...m.values()].sort((p, q) => (q.t || 0) - (p.t || 0)); };
+    S.marks = byId(S.marks, x.marks); S.neta = byId(S.neta, x.neta); S.drafts = byId(S.drafts || [], x.drafts);
+    Object.assign(S.known, x.known || {});
+  }
+
+  /* ---------- テーマ横断読み ---------- */
+  const THEMES = [
+    { id: 'ninaite', name: '担い手・働き方改革', kw: ['担い手', '人手不足', '労働力不足', '働き方改革', '処遇改善', '週休２日', '技能者', '人材確保', '人材育成', '生産年齢人口', '外国人材'] },
+    { id: 'dx', name: '生産性向上・DX', kw: ['DX', 'デジタル', 'i-Construction', 'BIM/CIM', '省人化', '自動化', '自動施工', '遠隔', 'ICT', 'AI', 'データ連携', '生産性向上'] },
+    { id: 'kyojin', name: '国土強靱化・防災減災', kw: ['国土強靱化', '強靱化', '防災', '減災', '流域治水', '事前防災', '耐震', '南海トラフ', '首都直下', '豪雨', '激甚化', 'TEC-FORCE'] },
+    { id: 'rokyu', name: 'インフラ老朽化・メンテナンス', kw: ['老朽化', 'メンテナンス', '予防保全', '長寿命化', '維持管理', '更新', '点検', '群マネ', '地域インフラ群再生戦略マネジメント', '集約・再編'] },
+    { id: 'gx', name: 'GX・カーボンニュートラル', kw: ['カーボンニュートラル', '脱炭素', 'GX', '温室効果ガス', '再生可能エネルギー', '洋上風力', '水素', '省エネ', 'CO2', 'ZEH', 'ZEB', 'SAF'] },
+    { id: 'chiho', name: '人口減少・地方創生', kw: ['人口減少', '地方創生', '地域活性化', '過疎', 'コンパクト', '地域生活圏', '二地域居住', '地域未来', '関係人口', '空き家'] },
+    { id: 'kotsu', name: '地域交通・物流', kw: ['交通空白', '地域公共交通', '地域交通', '物流', 'モーダルシフト', '2024年問題', 'ライドシェア', '自動運転', 'MaaS', 'トラック'] },
+    { id: 'keizai', name: '経済成長・投資', kw: ['潜在成長率', 'ストック効果', '民間投資', '国内投資', '成長投資', '危機管理投資', '経済安全保障', 'サプライチェーン', '全要素生産性', 'TFP'] },
+    { id: 'kankyo', name: '環境・グリーンインフラ', kw: ['グリーンインフラ', '生物多様性', 'ネイチャー', '循環', 'リサイクル', '水循環', 'ブルーインフラ', '緑地'] },
+    { id: 'kokusai', name: '国際展開', kw: ['海外展開', 'インフラシステム', '国際標準', '質の高いインフラ', '海外市場', 'ODA', 'JOIN'] },
+  ];
+  function renderTheme(id, extra) {
+    S.th = S.th || { strict: false, full: false };
+    const custom = id === 'custom';
+    const th = custom ? { id: 'custom', name: '自分のキーワード', kw: (extra || S.th.custom || '').split(/[、,，\s]+/).map(x => x.trim()).filter(x => x.length >= 2) } : (THEMES.find(t => t.id === id) || THEMES[0]);
+    view.innerHTML = `
+      <h1 class="page-h">テーマ横断読み</h1>
+      <p class="muted small">論文の頻出テーマに関わる記述を、章をまたいで集めて読めます。白書では同じテーマが複数の章に分かれて書かれています。</p>
+      <div class="chips" role="group" aria-label="テーマ">${THEMES.map(t => `<a class="chip${t.id === th.id ? ' on' : ''}" href="#/theme/${t.id}">${esc(t.name)}</a>`).join('')}<a class="chip${custom ? ' on' : ''}" href="#/theme/custom">＋自分で指定</a></div>
+      ${custom ? `<div class="toolbar"><input type="text" id="ckw" placeholder="キーワードを「、」区切りで（例：盛土、液状化、地盤）" value="${esc(th.kw.join('、'))}" aria-label="キーワード"><button class="btn primary" id="cgo">集める</button></div>` : `<p class="small muted">キーワード：${th.kw.map(esc).join('・')}</p>`}
+      <div class="row small">
+        <label class="toggle"><input type="checkbox" id="tstrict" ${S.th.strict ? 'checked' : ''}> 2語以上含む段落に絞る</label>
+        <label class="toggle"><input type="checkbox" id="tfull" ${S.th.full ? 'checked' : ''}> 段落全体を表示（オフ：該当する文だけ）</label>
+      </div>
+      <p class="small" id="tcount"></p>
+      <div id="tres"></div>`;
+    if (custom) {
+      const run = () => { S.th.custom = $('#ckw').value; save(); renderTheme('custom'); };
+      $('#cgo').onclick = run; $('#ckw').onkeydown = e => { if (e.key === 'Enter') run(); };
+    }
+    $('#tstrict').onchange = e => { S.th.strict = e.target.checked; save(); renderTheme(th.id); };
+    $('#tfull').onchange = e => { S.th.full = e.target.checked; save(); renderTheme(th.id); };
+    if (!th.kw.length) { $('#tres').innerHTML = '<p class="empty">キーワードを入力してください（2文字以上）。</p>'; return; }
+    const re = new RegExp(th.kw.map(reEsc).join('|'), 'g');
+    const mark = t => { let o = '', l = 0; t.replace(re, (m, i) => { o += esc(t.slice(l, i)) + `<mark class="hit">${esc(m)}</mark>`; l = i + m.length; return m; }); return o + esc(t.slice(l)); };
+    let total = 0;
+    const groups = CH.map(ch => {
+      const items = [];
+      ch.sections.forEach((s, si) => s.paras.forEach((t, pi) => {
+        const hits = new Set(t.match(re) || []);
+        if (!hits.size || (S.th.strict && hits.size < 2)) return;
+        items.push({ si, pi, t, n: hits.size });
+      }));
+      total += items.length;
+      return { ch, items };
+    }).filter(g => g.items.length);
+    $('#tcount').textContent = `${groups.length}章・${total}段落が該当しました。`;
+    $('#tres').innerHTML = groups.map((g, gi) => `<details class="tgroup"${gi === 0 ? ' open' : ''} data-g="${gi}"><summary><span class="rno">${short(g.ch.id)}</span> ${esc(g.ch.title)}<span class="cnt">${g.items.length}</span></summary><ul class="items"></ul></details>`).join('') || '<p class="empty">該当する段落はありません。</p>';
+    const fill = (det) => {
+      const ul = $('ul', det); if (ul.dataset.done) return; ul.dataset.done = 1;
+      const g = groups[+det.dataset.g];
+      ul.innerHTML = g.items.map(x => {
+        const shown = S.th.full ? x.t : x.t.split(/(?<=。)/).filter(s => { re.lastIndex = 0; return re.test(s); }).join('');
+        re.lastIndex = 0;
+        return `<li class="item n tpara"><a class="where" href="#/read/${g.ch.id}/${x.si}/${x.pi}">${esc(g.ch.sections[x.si].title)}</a>
+          <p class="txt">${mark(shown)}</p>
+          <div class="row"><a class="linkish" href="#/read/${g.ch.id}/${x.si}/${x.pi}">本文で前後を読む</a><button class="linkish" data-tneta="${g.ch.id}|${x.si}|${x.pi}">ネタ帳へ</button></div></li>`;
+      }).join('');
+    };
+    $$('#tres details').forEach(d => { if (d.open) fill(d); d.addEventListener('toggle', () => { if (d.open) fill(d); }); });
+    $('#tres').onclick = e => {
+      const b = e.target.closest('[data-tneta]'); if (!b) return;
+      const [cid, si, pi] = b.dataset.tneta.split('|'); const s = chById(cid).sections[+si];
+      const sel = String(window.getSelection() || '').trim();
+      openNetaEditor({ cid, si: +si, pi: +pi, text: sel && s.paras[+pi].includes(sel) ? sel : s.paras[+pi] });
+    };
+    window.scrollTo(0, 0);
+  }
+
+  /* ---------- 論文下書きエディタ ---------- */
+  const COLS = 24, ROWS = 25, SHEETS = 3;
+  const TEMPLATE = `1．多面的な観点からの課題抽出
+（1）〇〇の観点からの課題
+（2）〇〇の観点からの課題
+（3）〇〇の観点からの課題
+2．最も重要と考える課題と解決策
+　最も重要な課題は（　）である。その理由は
+（1）解決策①
+（2）解決策②
+（3）解決策③
+3．新たに生じうるリスクと対策
+（1）波及効果・懸念事項
+（2）対策
+4．業務遂行に必要な要件
+（1）技術者倫理の観点
+（2）社会の持続性の観点
+以上`;
+  const lineCount = t => t.split('\n').reduce((a, l) => a + Math.max(1, Math.ceil([...l].length / COLS)), 0);
+  function renderDraft(id) {
+    S.drafts = S.drafts || [];
+    let d = S.drafts.find(x => x.id === id) || S.drafts[0];
+    if (!d) { d = { id: Date.now().toString(36), title: '', text: '', t: Date.now() }; S.drafts.unshift(d); save(); }
+    view.innerHTML = `
+      <h1 class="page-h">論文下書き</h1>
+      <p class="muted small">答案用紙（${COLS}字×${ROWS}行×${SHEETS}枚＝${COLS * ROWS * SHEETS}字）の想定で行数を数えます。半角英数字も1マスとして計算します。</p>
+      <div class="toolbar">
+        <select id="dsel" aria-label="下書きを選ぶ">${S.drafts.map(x => `<option value="${x.id}"${x.id === d.id ? ' selected' : ''}>${esc(x.title || '無題の下書き')}</option>`).join('')}</select>
+        <button class="btn ghost" id="dnew">新規</button><button class="btn ghost" id="ddel">削除</button>
+      </div>
+      <input type="text" id="dtitle" class="wide" placeholder="問題のテーマ（例：担い手確保に向けた建設分野の生産性向上）" value="${esc(d.title)}" aria-label="問題のテーマ">
+      <div class="draft-tools">
+        <button class="btn" id="dtpl">骨子テンプレートを挿入</button>
+        <button class="btn" id="dneta">ネタ帳から挿入</button>
+        <button class="btn ghost" id="dprev" aria-pressed="false">答案用紙で表示</button>
+        <button class="btn ghost" id="dsave">テキストで保存</button>
+      </div>
+      <div class="meter" id="meter"></div>
+      <div class="draft-wrap" id="dwrap"><textarea id="dtext" class="draft" spellcheck="false" aria-label="本文" placeholder="ここに論文を書きます。「骨子テンプレートを挿入」で必須科目Ⅰの一般的な設問構成の見出しが入ります。">${esc(d.text)}</textarea>
+      <div id="sheetview" class="sheetview" hidden></div></div>
+      <p class="footer-note">設問構成は年度・部門により異なる場合があります。実際の問題文の指示に合わせて見出しを調整してください。</p>`;
+    const ta = $('#dtext');
+    const meter = () => {
+      const t = ta.value, chars = [...t.replace(/\n/g, '')].length, lines = lineCount(t), max = ROWS * SHEETS;
+      const pct = Math.min(100, lines / max * 100);
+      $('#meter').innerHTML = `<span class="mbar"><i style="width:${pct}%" class="${lines > max ? 'over' : lines >= max * 0.9 ? 'near' : ''}"></i><b style="left:33.33%"></b><b style="left:66.66%"></b></span>
+        <span class="mlbl">${chars}字・<strong>${lines}</strong>/${max}行（${(lines / ROWS).toFixed(1)}枚）${lines > max ? '　<em>超過</em>' : ''}</span>`;
+    };
+    let t1;
+    const persist = () => { clearTimeout(t1); t1 = setTimeout(() => { d.text = ta.value; d.title = $('#dtitle').value; d.t = Date.now(); save(); }, 400); };
+    ta.oninput = () => { meter(); persist(); if (!$('#sheetview').hidden) drawSheet(); };
+    $('#dtitle').oninput = () => { persist(); const o = $(`#dsel option[value="${d.id}"]`); if (o) o.textContent = $('#dtitle').value || '無題の下書き'; };
+    $('#dsel').onchange = e => go('#/draft/' + e.target.value);
+    $('#dnew').onclick = () => { const n = { id: Date.now().toString(36), title: '', text: '', t: Date.now() }; S.drafts.unshift(n); save(); go('#/draft/' + n.id); };
+    $('#ddel').onclick = () => { if (!confirm('この下書きを削除しますか？')) return; S.drafts = S.drafts.filter(x => x !== d); save(); go('#/draft/' + (S.drafts[0] ? S.drafts[0].id : '')); if (!S.drafts.length) renderDraft(); };
+    const insert = s => {
+      s = s.replace(/注\d+/g, '');
+      const a = ta.selectionStart, b = ta.selectionEnd, v = ta.value;
+      const pre = a > 0 && v[a - 1] !== '\n' ? '\n' : '';
+      ta.value = v.slice(0, a) + pre + s + v.slice(b);
+      ta.selectionStart = ta.selectionEnd = a + pre.length + s.length; ta.focus(); ta.oninput();
+    };
+    $('#dtpl').onclick = () => insert(TEMPLATE);
+    $('#dneta').onclick = () => {
+      if (!S.neta.length) return toast('ネタ帳が空です。本文の段落をタップして追加できます。');
+      const tags = TAGS.filter(t => S.neta.some(x => x.tag === t));
+      openSheet(`<h2 id="sheet-title">ネタ帳から挿入</h2><p class="small muted">挿入はカーソル位置に入ります。そのまま使わず、自分の言葉に書き換えるのがおすすめです。</p>
+        <div class="toolbar"><select id="pf"><option value="">すべて</option>${tags.map(t => `<option>${t}</option>`).join('')}</select></div><ul class="items" id="plist"></ul>`);
+      const draw = () => {
+        const f = $('#pf').value;
+        $('#plist').innerHTML = S.neta.filter(x => !f || x.tag === f).map(x => `<li class="item n"><span class="tag">${esc(x.tag)}</span><span class="where">${esc(short(x.cid))} ${esc(chById(x.cid).sections[x.si].title)}</span>
+          <p class="txt">${esc(x.text)}</p>${x.memo ? `<p class="memo">${esc(x.memo)}</p>` : ''}<button class="btn" data-ins="${x.id}">挿入</button></li>`).join('');
+      };
+      $('#pf').onchange = draw; draw();
+      $('#plist').onclick = e => { const b = e.target.closest('[data-ins]'); if (!b) return; const x = S.neta.find(n => n.id === b.dataset.ins); closeSheet(); insert(x.text); toast('挿入しました'); };
+    };
+    const drawSheet = () => {
+      const rows = [];
+      ta.value.split('\n').forEach(l => { const cs = [...l]; if (!cs.length) rows.push([]); for (let i = 0; i < cs.length; i += COLS) rows.push(cs.slice(i, i + COLS)); });
+      const total = Math.max(ROWS * SHEETS, Math.ceil(rows.length / ROWS) * ROWS);
+      let html = '';
+      for (let r = 0; r < total; r++) {
+        if (r % ROWS === 0) html += `${r ? '</div>' : ''}<div class="sheet-page"><div class="sheet-h">${r / ROWS + 1}枚目${r >= ROWS * SHEETS ? '（超過）' : ''}</div>`;
+        const cells = rows[r] || [];
+        html += `<div class="gl${r >= ROWS * SHEETS ? ' over' : ''}"><span class="ln">${r % ROWS + 1}</span>${Array.from({ length: COLS }, (_, i) => `<span class="cell">${esc(cells[i] || '')}</span>`).join('')}</div>`;
+      }
+      $('#sheetview').innerHTML = html + '</div>';
+    };
+    const setPv = on => { const sv = $('#sheetview'); sv.hidden = !on; $('#dwrap').classList.toggle('pv', on); $('#dprev').setAttribute('aria-pressed', String(on)); $('#dprev').className = 'btn ' + (on ? 'on' : 'ghost'); $('#dprev').textContent = on ? '答案用紙を閉じる' : '答案用紙で表示'; if (on) drawSheet(); S.pv = on; save(); };
+    $('#dprev').onclick = () => setPv($('#sheetview').hidden);
+    if (S.pv) setPv(true);
+    $('#dsave').onclick = () => download(`${(d.title || '論文下書き').slice(0, 30)}.txt`, '\ufeff' + (d.title ? `【${$('#dtitle').value}】\n` : '') + ta.value);
+    meter();
     window.scrollTo(0, 0);
   }
 
@@ -541,7 +843,7 @@
 
   /* ---------- 本文検索 ---------- */
   function renderSearch(q0) {
-    view.innerHTML = `<h1 class="page-h">本文検索</h1>
+    view.innerHTML = `<h1 class="page-h">本文検索</h1><p class="small"><a class="linkish" href="#/terms">重要語句の一覧</a>　<a class="linkish" href="#/quiz">4択クイズ</a></p>
       <div class="toolbar"><input type="search" id="sq" placeholder="例：予防保全、交通空白、担い手" value="${esc(q0 || '')}" aria-label="本文を検索"></div>
       <p class="muted small" id="scount"></p><ul class="results" id="sres"></ul>`;
     let tm;
